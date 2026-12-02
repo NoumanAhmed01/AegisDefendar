@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AEGIS SOC | Advanced Defense</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        @keyframes ripple {
+            0% { transform: scale(1); opacity: 1; }
+            100% { transform: scale(3); opacity: 0; }
+        }
+        .pulse-marker {
+            width: 12px; height: 12px;
+            background: #ef4444; border-radius: 50%;
+            position: relative; border: 2px solid white;
+        }
+        .pulse-marker::after {
+            content: ''; position: absolute; top: -2px; left: -2px;
+            width: 12px; height: 12px; border-radius: 50%;
+            border: 2px solid #ef4444; animation: ripple 1.5s infinite;
+        }
+        #customModal {
+            display: none; position: fixed; z-index: 1000; left: 0; top: 0;
+            width: 100%; height: 100%; background: rgba(0,0,0,0.85); backdrop-filter: blur(10px);
+        }
+        .modal-content {
+            background: var(--panel); margin: 15% auto; padding: 2.5rem;
+            border: 1px solid var(--danger); width: 400px; border-radius: 16px; text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="customModal">
+        <div class="modal-content">
+            <i class="fa-solid fa-radiation style-warning" style="font-size: 3rem; color: var(--danger); margin-bottom: 1rem;"></i>
+            <h2>SYSTEM PURGE</h2>
+            <p style="color: var(--text-secondary); margin: 1rem 0;">Clear all logs and reset threat scores?</p>
+            <div style="display:flex; gap:10px; margin-top:20px;">
+                <button onclick="executeClear()" class="btn btn-primary" style="background:var(--danger)">YES, PURGE</button>
+                <button onclick="closeModal()" class="btn btn-ghost">CANCEL</button>
+            </div>
+        </div>
+    </div>
+
+    <nav class="navbar">
+        <div class="logo"><i class="fa-solid fa-shield-virus"></i> AEGIS DEFENDER v3.3</div>
+        <div style="font-size:0.75rem; color:var(--text-secondary)"><span class="live-pulse"></span> SYSTEM: <span style="color:var(--success)">ACTIVE</span></div>
+    </nav>
+
+    <div class="dashboard">
+        <div class="stats-bar">
+            <div class="stat-card"><span class="stat-label">Total Attacks</span><span class="stat-val" id="stat-total" style="color:var(--danger)">0</span></div>
+            <div class="stat-card"><span class="stat-label">IPs Blocked</span><span class="stat-val" id="stat-ips" style="color:#f87171">0</span></div>
+            <div class="stat-card"><span class="stat-label">High Risk</span><span class="stat-val" id="stat-risk" style="color:#fbbf24">0</span></div>
+            <div class="stat-card"><span class="stat-label">Decoys</span><span class="stat-val" id="stat-decoys" style="color:var(--accent)">0</span></div>
+        </div>
+
+        <div class="main-view">
+            <div class="panel" style="height:350px; padding:0;"><div id="map" style="height:100%; width:100%;"></div></div>
+            <div class="panel">
+                <div class="panel-header"><h3><i class="fa-solid fa-list"></i> THREAT ANALYSIS</h3></div>
+                <div class="table-container">
+                    <table class="log-table" id="log-table">
+                        <thead><tr><th>TIME</th><th>SOURCE IP</th><th>EVENT</th><th>PORT</th><th>RISK</th><th>SCORE</th><th>ACTION</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="sidebar">
+            <div class="panel"><div class="panel-header"><h3>DECOY STATUS</h3></div><div class="trap-grid" id="trap-list"></div></div>
+            <div class="panel"><div class="panel-header"><h3>ACTIVE THREATS</h3></div><div class="threat-feed" id="threat-list"></div></div>
+            <div class="panel" style="padding:1rem; border:1px solid rgba(56,189,248,0.2)">
+                <button id="simulateBtn" class="btn btn-primary"><i class="fa-solid fa-bug"></i> INJECT ATTACK</button>
+                <button onclick="openModal()" class="btn btn-ghost" style="margin-top:10px;"><i class="fa-solid fa-trash"></i> WIPE DATA</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        var map = L.map('map', { center: [20, 0], zoom: 2, zoomControl: false, attributionControl: false });
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(map);
+        let markers = []; let lastLogCount = 0;
+
+        function openModal() { document.getElementById('customModal').style.display = 'block'; }
+        function closeModal() { document.getElementById('customModal').style.display = 'none'; }
+        async function executeClear() { await fetch('/api/clear'); location.reload(); }
+
+        document.getElementById('simulateBtn').onclick = async function() {
+            this.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> SCANNING...';
+            await fetch('/api/simulate');
+            setTimeout(() => { this.innerHTML = '<i class="fa-solid fa-bug"></i> INJECT ATTACK'; fetchUpdates(true); }, 800);
+        };
+
+        async function fetchUpdates(forceFly = false) {
+            try {
+                const res = await fetch('/api/logs'); const data = await res.json();
+                document.getElementById('stat-total').innerText = data.stats.total_attacks;
+                document.getElementById('stat-ips').innerText = data.stats.ips_blocked;
+                document.getElementById('stat-risk').innerText = data.stats.high_risk;
+                document.getElementById('stat-decoys').innerText = data.stats.decoys;
+
+                const trapListEl = document.getElementById('trap-list'); trapListEl.innerHTML = '';
+                data.honeypots.forEach(t => { trapListEl.innerHTML += `<div class="trap-node"><div style="display:flex; justify-content:space-between;"><b>${t.name}</b><span style="color:var(--success)">●</span></div><div style="font-size:0.6rem; color:var(--text-secondary)">PORT ${t.port}</div></div>`; });
+
+                const tableBody = document.querySelector('#log-table tbody'); tableBody.innerHTML = '';
+                const threatList = document.getElementById('threat-list'); threatList.innerHTML = '';
+                markers.forEach(m => map.removeLayer(m)); markers = [];
+
+                data.logs.forEach((log, i) => {
+                    const riskColor = log.risk_level === 'HIGH' ? '#ef4444' : (log.risk_level === 'MEDIUM' ? '#fbbf24' : '#22c55e');
+                    const row = tableBody.insertRow();
+                    row.innerHTML = `<td>${log.timestamp}</td><td><code>${log.ip}</code></td><td>${log.event}</td><td><span class="badge" style="background:rgba(56,189,248,0.1); color:var(--accent)">${log.target_port}</span></td><td style="color:${riskColor}; font-weight:800">${log.risk_level}</td><td>${log.threat_score}</td><td><span class="badge ${log.action === 'BLOCKED' ? 'badge-danger' : 'badge-success'}">${log.action}</span></td>`;
+
+                    if (log.lat && log.lat !== 0) {
+                        let m = L.marker([log.lat, log.lon], { icon: L.divIcon({ className: 'pulse-marker', iconSize: [12, 12], iconAnchor: [6, 6] }) }).addTo(map);
+                        markers.push(m);
+                        if ((i === 0 && data.logs.length > lastLogCount) || (i === 0 && forceFly)) {
+                            map.flyTo([log.lat, log.lon], 4, { animate: true, duration: 1.5 });
+                            setTimeout(() => map.flyTo([20, 0], 2), 4000);
+                        }
+                    }
+
+                    if (log.risk_level === 'HIGH' || log.action === 'BLOCKED') {
+                        threatList.innerHTML += `<div class="threat-card" style="border-left-color:${riskColor}"><b>${log.ip}</b><br><span style="font-size:0.65rem; color:var(--text-secondary)">${log.location} | PORT: ${log.target_port}</span></div>`;
+                    }
+                });
+                lastLogCount = data.logs.length;
+            } catch (e) {}
+        }
+        setInterval(fetchUpdates, 3000); fetchUpdates();
+    </script>
+</body>
+</html>
